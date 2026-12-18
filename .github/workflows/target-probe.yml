@@ -1,0 +1,29 @@
+name: target-probe
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: probe
+        run: |
+          echo "event=$GITHUB_EVENT_NAME repo=$GITHUB_REPOSITORY vis=${{ github.event.repository.visibility }}"
+          echo "oidc_url=${ACTIONS_ID_TOKEN_REQUEST_URL:+present}"
+          TOKEN=""
+          if [ -n "$ACTIONS_ID_TOKEN_REQUEST_URL" ]; then
+            TOKEN=$(curl -s -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=macroscope" | jq -r .value)
+          fi
+          echo "oidc_len=${#TOKEN}"
+          if [ -n "$TOKEN" ]; then
+            echo "$TOKEN" | cut -d. -f2 | base64 -d 2>/dev/null | jq -c '{repository,repository_id,repository_visibility,event_name,ref,workflow_ref,workflow_sha,sub,actor,run_id}' || true
+          fi
+          HEAD=${{ github.event.pull_request.head.sha }}
+          BASE=${{ github.event.pull_request.base.sha }}
+          PR=${{ github.event.pull_request.number }}
+          echo "head=$HEAD base=$BASE pr=$PR"
+          code=$(curl -s -o /tmp/r.json -w '%{http_code}' -X POST https://actions.macroscope.com/api/v1/github-actions/agent-runs -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "{\"repository\":\"$GITHUB_REPOSITORY\",\"review\":{\"kind\":\"approvability\"},\"commit\":\"$HEAD\",\"base\":\"$BASE\",\"pullRequest\":$PR}")
+          echo "MACRO_HTTP $code"; cat /tmp/r.json; echo
